@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: XNMM
+## Notes: Puts every addon minimap button into one minimap button with a small dropdown. /xnmm
+## Author: Xn
+## Version: 1.0
+## IconTexture: Interface\Icons\INV_Misc_Bag_08
+## SavedVariables: XNMMDB
+
+XNMM.lua
