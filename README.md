@@ -14,7 +14,9 @@ and tick **XNMM** in the AddOns list.
 
 - **Left-click** the XNMM button: the dropdown with your addon buttons. They work exactly as before (left-click,
   right-click, tooltips).
-- The dropdown closes when the mouse leaves it for a moment, or with Escape.
+- The dropdown closes when the mouse leaves it for a moment, or with Escape. It stays open while a right-click
+  menu from one of its buttons is open.
+- Buttons set to show only when the mouse is over the minimap are always visible in the dropdown.
 - **Right-click:** look for buttons that appeared late.
 - **Drag** the XNMM button to move it around the minimap.
 

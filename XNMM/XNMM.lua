@@ -135,12 +135,56 @@ local function SetLayer(button, strata, level, fixedStrata, fixedLevel)
 end
 
 local hooked = {} -- [button] = true once its OnShow / OnHide are hooked (hooks can't be removed)
-local OVERRIDES = {"SetPoint", "ClearAllPoints", "SetParent", "SetFrameStrata", "SetFrameLevel"}
+local OVERRIDES = {"SetPoint", "ClearAllPoints", "SetParent", "SetFrameStrata", "SetFrameLevel", "SetAlpha"}
+local FADE_METHODS = {"Play", "Restart"}
+
+-- animations that fade the whole button out and leave it invisible: buttons set to show only when the mouse is
+-- over the minimap use one (the common minimap button library keeps it in button.fadeOut). Looping ones (a flash,
+-- a pulse) are left alone.
+local function FadeGroups(button)
+	local list, seen = {}, {}
+	local function Add(group)
+		if type(group) == "table" and not seen[group] and type(group.Play) == "function" and type(group.Stop) == "function" then
+			seen[group] = true
+			table.insert(list, group)
+		end
+	end
+	Add(rawget(button, "fadeOut"))
+	if type(button.GetAnimationGroups) ~= "function" then return list end
+	for _, group in ipairs({button:GetAnimationGroups()}) do
+		local looping = group.GetLooping and group:GetLooping()
+		if (not looping or looping == "NONE") and group.GetAnimations then
+			for _, anim in ipairs({group:GetAnimations()}) do
+				local target = anim.GetTarget and anim:GetTarget() or button
+				if anim:IsObjectType("Alpha") and target == button and anim.GetToAlpha and anim:GetToAlpha() <= 0.05 then
+					Add(group)
+					break
+				end
+			end
+		end
+	end
+	return list
+end
+
+-- inside the dropdown a button stays fully visible: its fade-out is stopped and can't be played until it's let go
+local function HoldVisible(button, info)
+	local ok, groups = pcall(FadeGroups, button)
+	for _, group in ipairs(ok and groups or {}) do
+		local own = {}
+		for _, method in ipairs(FADE_METHODS) do
+			own[method] = rawget(group, method)
+			group[method] = function() end
+		end
+		info.fades[group] = own
+		pcall(group.Stop, group)
+	end
+	Meta(button, "SetAlpha")(button, 1)
+end
 
 local function Grab(button)
 	if collected[button] then return end
 	local info = {parent = button:GetParent(), points = {}, onDragStart = button:GetScript("OnDragStart"),
-		strata = button:GetFrameStrata(), level = button:GetFrameLevel(), own = {},
+		strata = button:GetFrameStrata(), level = button:GetFrameLevel(), own = {}, alpha = button:GetAlpha(), fades = {},
 		fixedStrata = button.IsFixedFrameStrata and button:IsFixedFrameStrata(),
 		fixedLevel = button.IsFixedFrameLevel and button:IsFixedFrameLevel()}
 	for i = 1, button:GetNumPoints() do
@@ -163,6 +207,9 @@ local function Grab(button)
 	button.SetParent = function(_, parent) info.parent = parent end
 	button.SetFrameStrata = function(_, strata) info.strata = strata end
 	button.SetFrameLevel = function(_, level) info.level = level end
+	-- buttons shown only on mouseover fade to nothing; in the dropdown they stay visible
+	button.SetAlpha = function(_, alpha) info.alpha = alpha end
+	HoldVisible(button, info)
 	button:SetScript("OnDragStart", nil)
 	if not hooked[button] then
 		button:HookScript("OnShow", function() if collected[button] then QueueLayout() end end)
@@ -181,6 +228,15 @@ local function Release(button)
 	for _, method in ipairs(OVERRIDES) do
 		button[method] = info.own[method]
 	end
+	for group, own in pairs(info.fades) do
+		for _, method in ipairs(FADE_METHODS) do
+			group[method] = own[method]
+		end
+	end
+	-- back to the alpha its addon last asked for; a show-only-on-mouseover button starts hidden again
+	local alpha = tonumber(info.alpha) or 1
+	if rawget(button, "showOnMouseOver") == true then alpha = 0 end
+	Meta(button, "SetAlpha")(button, alpha)
 	Meta(button, "SetParent")(button, info.parent or Minimap)
 	SetLayer(button, info.strata, info.level, info.fixedStrata, info.fixedLevel)
 	Meta(button, "ClearAllPoints")(button)
@@ -209,7 +265,7 @@ function Layout()
 		Meta(button, "SetPoint")(button, "CENTER", panel, "TOPLEFT",
 			(PAD + CELL / 2 + col * (CELL + GAP)) / scale, -(PAD + CELL / 2 + row * (CELL + GAP)) / scale)
 		SetLayer(button, strata, level, true, true)
-		button:SetAlpha(1)
+		Meta(button, "SetAlpha")(button, 1)
 	end
 	if #shown == 0 then
 		emptyText:Show()
@@ -327,6 +383,26 @@ local function CreateMainButton()
 	mainButton = b
 end
 
+-- the first list of the old dropdown menus, and of the library copies of them some addons bring
+local DROPDOWN_LISTS = {"DropDownList1", "L_DropDownList1", "Lib_DropDownList1"}
+
+-- true while a right-click menu or dropdown menu is open anywhere (old style or new style)
+local function MenuOpen()
+	for _, name in ipairs(DROPDOWN_LISTS) do
+		local list = _G[name]
+		if type(list) == "table" and type(list.IsShown) == "function" and list:IsShown() then return true end
+	end
+	local manager = type(Menu) == "table" and type(Menu.GetManager) == "function" and Menu.GetManager()
+	if type(manager) == "table" then
+		if type(manager.IsAnyMenuOpen) == "function" then
+			if manager:IsAnyMenuOpen() then return true end
+		elseif type(manager.GetOpenMenu) == "function" then
+			if manager:GetOpenMenu() then return true end
+		end
+	end
+	return false
+end
+
 local function CreatePanel()
 	local p = CreateFrame("Frame", "XNMMPanel", UIParent, "BackdropTemplate")
 	p:SetFrameStrata("DIALOG")
@@ -344,10 +420,16 @@ local function CreatePanel()
 	emptyText = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	emptyText:SetPoint("CENTER")
 	emptyText:SetText("No addon minimap buttons yet")
-	-- closes when the mouse has been away from it and the XNMM button for a moment
+	-- closes when the mouse has been away from it and the XNMM button for a moment; not while a menu is open
+	-- (a button's right-click menu sits outside the dropdown), the moment starts again when the menu closes
 	p:SetScript("OnUpdate", function(self, elapsed)
 		if db.stay then return end
-		if self:IsMouseOver() or mainButton:IsMouseOver() then
+		local near = self:IsMouseOver() or mainButton:IsMouseOver()
+		if not near then
+			local ok, open = pcall(MenuOpen)
+			near = ok and open
+		end
+		if near then
 			self.away = 0
 		else
 			self.away = (self.away or 0) + elapsed
