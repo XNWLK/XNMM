@@ -38,4 +38,10 @@ objectives, notes) are left alone too. Buttons an addon hides with its own setti
 
 Settings are saved per account (`XNMMDB`).
 
+## License
+
+Copyright (c) 2026 XNWLK. This project is free software under the GNU General Public License, version 3 (GPL-3.0): you may
+use, change and share it, and a version you share must come under the same license, with its source code. The full text
+is in [LICENSE](LICENSE). It comes without any warranty.
+
 Made by Xn for WoW: Forever.
